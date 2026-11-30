@@ -2,6 +2,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { readKey } from "./env";
 import { recommendLocal } from "./localRecommender";
 import { getMovieDetails, getNetflixCatalog, type CatalogMovie } from "./tmdb";
 
@@ -10,7 +11,7 @@ const PICKS = 5;
 
 let client: Anthropic | null = null;
 const getClient = () =>
-  (client ??= new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY?.replace(/\s+/g, "") }));
+  (client ??= new Anthropic({ apiKey: readKey("ANTHROPIC_API_KEY") }));
 
 const ResultSchema = z.object({
   intro: z.string().describe("Una frase cercana que conecte con la situación del usuario."),
@@ -65,7 +66,7 @@ function formatCatalog(catalog: CatalogMovie[]): string {
 }
 
 /** La IA solo se usa si hay clave de Anthropic; si no, modo gratuito. */
-export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY?.trim();
+export const aiEnabled = () => !!readKey("ANTHROPIC_API_KEY");
 
 export async function recommend(opts: {
   region: string;
