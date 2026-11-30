@@ -7,7 +7,9 @@ import { getMovieDetails, getNetflixCatalog, type CatalogMovie } from "./tmdb";
 const MODEL = "claude-opus-5-5";
 const PICKS = 5;
 
-const client = new Anthropic();
+const client = new Anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY?.replace(/\s+/g, "") || undefined,
+});
 
 const ResultSchema = z.object({
   intro: z.string().describe("Una frase cercana que conecte con la situación del usuario."),

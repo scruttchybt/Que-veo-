@@ -34,8 +34,9 @@ export interface Region {
 // ---------- HTTP ----------
 
 async function tmdb<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {
-  const token = process.env.TMDB_READ_TOKEN;
-  const apiKey = process.env.TMDB_API_KEY;
+  // Quitar espacios/saltos de línea que se cuelan al copiar y pegar la clave.
+  const token = process.env.TMDB_READ_TOKEN?.replace(/\s+/g, "");
+  const apiKey = process.env.TMDB_API_KEY?.replace(/\s+/g, "");
   if (!token && !apiKey) {
     throw new ConfigError("Falta TMDB_READ_TOKEN o TMDB_API_KEY en el archivo .env.local");
   }
