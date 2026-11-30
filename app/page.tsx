@@ -25,6 +25,7 @@ interface Result {
   intro: string;
   picks: Pick[];
   catalogSize: number;
+  engine: "ia" | "gratis";
 }
 
 const SUGGESTIONS = [
@@ -248,7 +249,10 @@ export default function Home() {
               <button className="btn" onClick={() => ask(true)} disabled={loading}>
                 Dame otras opciones
               </button>
-              <small>Elegidas entre {result.catalogSize} películas del catálogo de tu país.</small>
+              <small>
+                Elegidas entre {result.catalogSize} películas del catálogo de tu país ·{" "}
+                {result.engine === "ia" ? "con IA" : "modo gratuito"}
+              </small>
             </div>
           </>
         )}

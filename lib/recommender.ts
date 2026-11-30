@@ -2,14 +2,15 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { recommendLocal } from "./localRecommender";
 import { getMovieDetails, getNetflixCatalog, type CatalogMovie } from "./tmdb";
 
 const MODEL = "claude-opus-5-5";
 const PICKS = 5;
 
-const client = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY?.replace(/\s+/g, "") || undefined,
-});
+let client: Anthropic | null = null;
+const getClient = () =>
+  (client ??= new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY?.replace(/\s+/g, "") }));
 
 const ResultSchema = z.object({
   intro: z.string().describe("Una frase cercana que conecte con la situación del usuario."),
@@ -36,6 +37,7 @@ export interface RecommendResult {
   intro: string;
   picks: Recommendation[];
   catalogSize: number;
+  engine: "ia" | "gratis";
 }
 
 export class RefusalError extends Error {}
@@ -62,6 +64,9 @@ function formatCatalog(catalog: CatalogMovie[]): string {
     .join("\n");
 }
 
+/** La IA solo se usa si hay clave de Anthropic; si no, modo gratuito. */
+export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY?.trim();
+
 export async function recommend(opts: {
   region: string;
   regionName: string;
@@ -74,6 +79,67 @@ export async function recommend(opts: {
   const byId = new Map(catalog.map((m) => [m.id, m]));
   const excluded = new Set(opts.exclude);
 
+  if (aiEnabled()) {
+    try {
+      const ai = await recommendWithAI(opts, catalog, byId, excluded);
+      if (ai.picks.length) return { ...(await enrich(ai.picks, byId)), intro: ai.intro, catalogSize: catalog.length, engine: "ia" };
+    } catch (err) {
+      if (err instanceof RefusalError) throw err;
+      // Sin saldo, clave inválida o servicio caído: seguimos con el modo gratuito.
+      console.error("[recommend] IA no disponible, uso modo gratuito:", err);
+    }
+  }
+
+  const local = recommendLocal(opts.situation, catalog, excluded, PICKS);
+  let chosen = local.picks;
+  if (local.maxRuntime) {
+    // Respetar el tiempo disponible usando la duración de TMDB (cacheada).
+    // Prioridad: encaja y cabe > encaja aunque sea algo más larga > cabe.
+    const max = local.maxRuntime;
+    const candidates = local.ranked.slice(0, PICKS * 3);
+    const runtimes = await Promise.all(candidates.map((p) => getMovieDetails(p.id).then((d) => d.runtime, () => null)));
+    const tier = (i: number) => {
+      const fits = runtimes[i] != null && runtimes[i]! <= max;
+      return candidates[i].matched ? (fits ? 0 : 1) : fits ? 2 : 3;
+    };
+    chosen = candidates
+      .map((p, i) => ({ p, t: tier(i), rt: runtimes[i] ?? 999 }))
+      .sort((a, b) => a.t - b.t || (a.t === 1 ? a.rt - b.rt : 0))
+      .slice(0, PICKS)
+      .map((x) => x.p);
+  }
+  const { picks } = await enrich(chosen.map(({ id, tag, reason }) => ({ id, tag, reason })), byId);
+  return { intro: local.intro, picks, catalogSize: catalog.length, engine: "gratis" };
+}
+
+async function enrich(
+  picks: { id: number; tag: string; reason: string }[],
+  byId: Map<number, CatalogMovie>,
+): Promise<{ picks: Recommendation[] }> {
+  const out = await Promise.all(
+    picks.map(async (p): Promise<Recommendation> => {
+      const movie = byId.get(p.id)!;
+      const details = await getMovieDetails(p.id).catch(() => null);
+      return {
+        ...movie,
+        poster: movie.poster ?? details?.poster ?? null,
+        tag: p.tag,
+        reason: p.reason,
+        runtime: details?.runtime ?? null,
+        trailerUrl: details?.trailerUrl ?? null,
+        netflixUrl: `https://www.netflix.com/search?q=${encodeURIComponent(movie.title)}`,
+      };
+    }),
+  );
+  return { picks: out };
+}
+
+async function recommendWithAI(
+  opts: { regionName: string; situation: string },
+  catalog: CatalogMovie[],
+  byId: Map<number, CatalogMovie>,
+  excluded: Set<number>,
+) {
   const userMsg = [
     `Mi situación: ${opts.situation}`,
     excluded.size ? `Ya me has mostrado estos IDs, no los repitas: ${[...excluded].join(", ")}` : "",
@@ -81,7 +147,7 @@ export async function recommend(opts: {
     .filter(Boolean)
     .join("\n\n");
 
-  const response = await client.beta.messages.parse({
+  const response = await getClient().beta.messages.parse({
     model: MODEL,
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
@@ -107,27 +173,12 @@ export async function recommend(opts: {
 
   // Validar contra el catálogo real: descartar IDs inventados, repetidos o excluidos.
   const seen = new Set<number>();
-  const valid = parsed.picks.filter((p) => {
-    if (!byId.has(p.id) || excluded.has(p.id) || seen.has(p.id)) return false;
-    seen.add(p.id);
-    return true;
-  });
-
-  const picks = await Promise.all(
-    valid.slice(0, PICKS).map(async (p): Promise<Recommendation> => {
-      const movie = byId.get(p.id)!;
-      const details = await getMovieDetails(p.id).catch(() => null);
-      return {
-        ...movie,
-        poster: movie.poster ?? details?.poster ?? null,
-        tag: p.tag,
-        reason: p.reason,
-        runtime: details?.runtime ?? null,
-        trailerUrl: details?.trailerUrl ?? null,
-        netflixUrl: `https://www.netflix.com/search?q=${encodeURIComponent(movie.title)}`,
-      };
-    }),
-  );
-
-  return { intro: parsed.intro, picks, catalogSize: catalog.length };
+  const picks = parsed.picks
+    .filter((p) => {
+      if (!byId.has(p.id) || excluded.has(p.id) || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    })
+    .slice(0, PICKS);
+  return { intro: parsed.intro, picks };
 }

@@ -21,7 +21,7 @@ npm run dev                  # http://localhost:3000
 | Variable | Dónde conseguirla |
 |---|---|
 | `TMDB_READ_TOKEN` (o `TMDB_API_KEY`) | Crea una cuenta gratis en themoviedb.org → Ajustes → API |
-| `ANTHROPIC_API_KEY` | console.anthropic.com → API Keys |
+| `ANTHROPIC_API_KEY` *(opcional, de pago)* | console.anthropic.com → API Keys |
 
 Las claves solo se usan en el servidor; nunca llegan al navegador.
 
@@ -41,4 +41,5 @@ Abre la URL de Vercel en el teléfono:
 
 - El enlace "Buscar en Netflix" abre una búsqueda por título (TMDB no expone el ID interno de Netflix).
 - La disponibilidad viene de JustWatch y puede tener algún día de retraso respecto al catálogo real.
-- Coste aproximado: ~25-30k tokens de entrada por petición (mucho menos con caché).
+- **Modo gratuito (por defecto si no hay `ANTHROPIC_API_KEY`)**: recomendador propio sin IA que detecta en tu frase compañía (pareja, niños, amigos), ánimo, géneros y tiempo disponible, y puntúa el catálogo. Coste: 0 €.
+- **Modo IA (opcional)**: si defines `ANTHROPIC_API_KEY`, usa Claude (~0,10 € por recomendación). Si la IA falla o no hay saldo, se usa el modo gratuito automáticamente.

@@ -45,13 +45,19 @@ async function tmdb<T>(path: string, params: Record<string, string | number> = {
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
   if (!token && apiKey) url.searchParams.set("api_key", apiKey);
 
-  const res = await fetch(url, {
+  let res: Response;
+  try {
+    res = await fetch(url, {
     headers: token ? { Authorization: `Bearer ${token}`, Accept: "application/json" } : { Accept: "application/json" },
     cache: "no-store", // cacheamos nosotros en memoria
     signal: AbortSignal.timeout(10_000),
-  });
-  if (res.status === 401) throw new ConfigError("La credencial de TMDB no es válida");
-  if (!res.ok) throw new Error(`TMDB ${path} respondió ${res.status}`);
+    });
+  } catch (err) {
+    const cause = err instanceof Error ? err.message : String(err);
+    throw new ConfigError(`No se pudo conectar con TMDB (${cause}). Revisa que el token no tenga caracteres raros.`);
+  }
+  if (res.status === 401) throw new ConfigError("TMDB rechaza el token (401): revisa TMDB_READ_TOKEN en Vercel");
+  if (!res.ok) throw new ConfigError(`TMDB respondió con error ${res.status} en ${path}`);
   return res.json() as Promise<T>;
 }
 
